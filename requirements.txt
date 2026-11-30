@@ -50,3 +50,4 @@ rapidfuzz>=3.0.0         # CER/WER, text alignment
 accelerate>=1.0.0        # device_map for VLMs
 torchvision              # required by the Qwen-VL processors
 # bitsandbytes           # optional: --load-4bit for ~32B models
+anthropic>=2.14.0        # Claude API for the ground-truth experiment (scripts/gt_experiment.py)

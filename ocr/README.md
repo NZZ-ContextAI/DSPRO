@@ -24,3 +24,54 @@ Track a finished run in MLflow (experiment `ocr`, view with `make mlflow`):
 python scripts/log_mlflow.py --run Qwen3-VL-8B-Instruct
 ```
 Logs model/tiles/GPU as params; CER between NZZ OCR and VLM text (disagreement, not quality), judge win rates and seconds per page as metrics; `meta.json` and `judge.jsonl` as artifacts. Runs copied back from the hub work the same way.
+
+## Ground-truth experiment with API vision LLMs (`scripts/gt_experiment.py`)
+Question: which transcription is closest to the scan: the NZZ OCR or a large vision LLM (Claude, GPT, Gemini, …)?
+Pages are cut into horizontal tiles (`--tiles 4`, ~1900 px wide, below the 2576 px API limit); every model transcribes
+the same tiles with the diplomatic prompt from `ocr/transcribe.py`. Output: `data/gt_experiment/<exp>/`.
+
+```bash
+# 1. transcribe (resumable; start small, API calls cost money)
+python scripts/gt_experiment.py transcribe --models anthropic:claude-opus-5-5 openai:gpt-5.1 --limit 5
+# 2. gold set: drafts for N tiles, spread over the decades -> correct by hand, save as <tile>.txt
+python scripts/gt_experiment.py gold --n 15
+# 3. LLM judge: sees the tile, ranks all candidates (anonymised, shuffled, 2 orders)
+python scripts/gt_experiment.py judge --judge anthropic:claude-opus-5-5
+# 4. report.md + gold_scores.csv
+python scripts/gt_experiment.py report
+```
+Human ground truth from Zenodo (Ströbel & Clematide 2019, 36 front pages 1780–1815 overlap with the scans;
+CC BY-NC 4.0 per its README): `python scripts/download_zenodo.py`, then `transcribe --zenodo` adds those pages;
+`report` scores them per page (section 0, order-independent line CER). Prompt variants: `--prompt strict`,
+`--repetition-penalty 1.0`, `--fewshot <gold tile>` (that tile is left out of the gold scores), `--name <source>`,
+`--only-gold`.
+
+Degenerate output (a repetition loop such as `. . . .` until the token limit, or CJK characters) is detected per
+tile; the tile is then halved at a line gap and transcribed again, at most twice (quarter tiles). A loop that
+survives is collapsed to one copy; `loops` in the page JSON and `loop_tiles` in the report record it.
+`transcribe --redo-loops` redoes finished pages that still contain degenerate tiles.
+
+Resolution: the scans are only ~1900 px wide and the tiles already use them at full size, so smaller tiles do
+not add detail (and wide, short bands make the model read across both columns). Cutting tiles into columns,
+with or without 2x upscaling, was tested on the 28 gold tiles and did not help (CER 1.6% / 1.8% vs. 1.6%).
+
+Post-correction (`ocr/postprocess.py`, `python scripts/gt_experiment.py postprocess --source <folder>`) writes a
+new source `<folder>_post`: it removes spaces before punctuation and, where the VLM and the NZZ OCR align word
+by word but disagree, takes the OCR word if it is clearly more frequent in the whole NZZ OCR (word lexicon built
+once, cached in `data/gt_experiment/nzz_lexicon.json`; the page's own OCR does not count). This fixes modernised
+spellings (`letztern` -> `leztern`) and misreadings (`Böller` -> `Völker`). `--no-ocr` applies only the spacing rule.
+
+Backends (`ocr/llm_backends.py`): `anthropic:`, `openai:`, `gemini:`, `openrouter:`, `ollama:`, `local:` (HF model on GPU);
+keys from `.env`. Several experiments side by side with `--exp <name>`.
+
+How to read the report:
+- **Gold error rates** are the only real accuracy measure. `cer`/`wer` compare in order, `recall_cer` = missing or
+  misread text, `precision_cer` = invented/duplicated text. Drafts are pre-filled from one model (`--draft-from`,
+  or `empty`); correct them strictly against the image, otherwise the gold leans towards that model.
+- **Judge ranks** scale to all tiles but are a model's opinion; a judge that also transcribed may prefer its own
+  output, so cross-check with a second judge (`--judge gemini:…`) and the gold numbers.
+- **Disagreement** (pairwise CER) only shows how different the sources are.
+- The NZZ OCR exists per page only; its lines are placed on tiles by fuzzy matching (`ocr.judge.split_by_tile`)
+  against the gold text or the `--reference` model's transcription.
+- Claude runs with adaptive thinking, `--effort medium` by default, and server-side refusal fallback; pages answered
+  by a fallback model show up as `fallback_pages` in the coverage table.
