@@ -78,13 +78,16 @@ def evaluate_page(reference: str, hypothesis: str, norm: bool = False) -> dict:
     return {"cer": cer(reference, hypothesis, norm), "wer": wer(reference, hypothesis, norm)}
 
 
-# Glyphs an engine may output where the gold transcription uses a plain character. Choosing ſ or
-# the Fraktur hyphen ⸗ is a transcription convention, not a reading error.
-GOLD_CONVENTIONS = str.maketrans({"ſ": "s", "⸗": "-", "¬": "-"})
+# Glyphs an engine may output where the gold transcription uses a plain character. Choosing ſ, the
+# Fraktur double hyphen (⸗, ⹀, =) or the old umlaut with a small e above (aͤ) is a transcription
+# convention, not a reading error.
+GOLD_CONVENTIONS = str.maketrans({"ſ": "s", "⸗": "-", "⹀": "-", "=": "-", "¬": "-"})
+_UMLAUT_E = re.compile(r"([aouAOU])\u0364")  # a + combining small e -> ä
 
 
 def to_gold_conventions(text: str) -> str:
-    """Map engine-specific glyphs to the conventions of the gold set (s for long s, - for hyphens)."""
+    """Map engine-specific glyphs to the conventions of the gold set (s for long s, - for hyphens, ä for aͤ)."""
+    text = _UMLAUT_E.sub(lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0308"), text)
     return unicodedata.normalize("NFC", text).translate(GOLD_CONVENTIONS)
 
 

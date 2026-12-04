@@ -58,3 +58,7 @@ def test_score_keys():
 def test_score_maps_engine_glyphs_to_gold_conventions():
     assert to_gold_conventions("unſerm Rich⸗") == "unserm Rich-"
     assert score("in unserm Blatte, ha-", "in unſerm Blatte, ha⸗")["cer"] == 0.0
+
+
+def test_gold_conventions_map_old_umlaut_and_double_hyphen():
+    assert to_gold_conventions("Ba\u0364r U\u0364ber Wiener=Stadt ⹀ ſo") == "Bär Über Wiener-Stadt - so"
