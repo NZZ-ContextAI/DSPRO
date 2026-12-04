@@ -90,3 +90,29 @@ python scripts/ocr_benchmark.py score --exp data/gt_experiment/default --mlflow
 source on the gold tiles they all cover -> `benchmark/summary.md` + `scores.csv`: diplomatic `cer`/`wer`,
 `cer_norm` (long s, hyphenation, whitespace normalised), order-independent `recall_cer`/`precision_cer`, a 95 %
 bootstrap CI of the CER and CER per decade. `ocr.text.cer` is diplomatic by default; pass `norm=True` to normalise.
+
+### Silver reference, PERO-OCR, preprocessing and column order
+- `score --reference <source>` scores against a transcript source instead of gold, e.g. the post-corrected
+  Qwen transcription of 360 pages (`local_Qwen_Qwen3-VL-8B-Instruct_post`, CER 0.012 on gold); `--sources`
+  limits the scored sources (glob), `--by-decade` adds the decade table. `validate <silver> <gold>` compares
+  both rankings (Kendall tau). `run --per-year N` samples slow engines evenly over 1780–1815; `run --mlflow`
+  logs progress per page, `score --mlflow` the metrics plus `cer.png` / `speed_vs_cer.png`.
+- `pero:<model_dir/config.ini>`: PERO-OCR (TU Brno), needs Python <= 3.10 (`PERO_PYTHON`, `PERO_SCRIPT`).
+  Kraken on the GPU with `KRAKEN_DEVICE=cuda:0`; extra Tesseract models via `TESSDATA_PREFIX`
+  (`frak2021`, `german_print` from UB Mannheim).
+- Preprocessing as a spec suffix (`ocr/preprocess.py`): `@norm` (background normalisation),
+  `@sauvola`, `@contrast`, `@up15`/`@up2`, `@sharp`, `@cols` (cut into columns). For Tesseract,
+  `cols=1` instead reorders the recognised words by column (Tesseract's lines run across the column rule).
+- Best classic setup so far: `tesseract:lang=german_print,cols=1@norm` (gold CER 0.030 / WER 0.086,
+  silver weighted CER 0.118 / WER 0.217, ~5 s/page). PERO has fewer character errors on silver but more
+  word errors (missing umlauts); Kraken loses ~20 % of the text in its line segmentation.
+
+```bash
+export TESSDATA_PREFIX=models/tessdata
+python scripts/ocr_benchmark.py run --exp data/ocr_benchmark/silver --per-year 2 --mlflow \
+    --engines tesseract:lang=german_print,cols=1@norm
+python scripts/ocr_benchmark.py score --exp data/ocr_benchmark/silver \
+    --reference local_Qwen_Qwen3-VL-8B-Instruct_post --sources 'tesseract*' 'pero*' --mlflow
+python scripts/ocr_benchmark.py validate data/ocr_benchmark/silver/benchmark_vs_local_Qwen_Qwen3-VL-8B-Instruct_post \
+    data/ocr_benchmark/default/benchmark
+```
