@@ -28,6 +28,8 @@ data/vlm_ocr/
 data/gt_experiment/
 data/zenodo/
 data/hub_bundle*
+data/historical/
+data/ocr_benchmark/
 *.tif
 *.tiff
 

@@ -35,8 +35,8 @@ def score_against_gold(gold: str, hyp: str) -> dict:
     gold (invented or duplicated text); both ignore reading order.
     """
     return {
-        "cer": cer(gold, hyp),
-        "wer": wer(gold, hyp),
+        "cer": cer(gold, hyp, norm=True),
+        "wer": wer(gold, hyp, norm=True),
         "recall_cer": line_cer(gold.splitlines(), hyp, min_len=4),
         "precision_cer": line_cer(hyp.splitlines(), gold, min_len=4),
     }
@@ -116,4 +116,4 @@ def rank_candidates(judge, image, candidates: dict, orders: int = 2, seed: int =
 def agreement(texts: dict) -> dict:
     """Pairwise CER between sources, ``{(a, b): cer(a as reference, b)}`` for a < b."""
     names = sorted(texts)
-    return {(a, b): cer(texts[a], texts[b]) for i, a in enumerate(names) for b in names[i + 1:]}
+    return {(a, b): cer(texts[a], texts[b], norm=True) for i, a in enumerate(names) for b in names[i + 1:]}

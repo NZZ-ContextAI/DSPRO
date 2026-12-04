@@ -50,7 +50,7 @@ def main() -> None:
                     verdicts.append("skip")
                     cers.append(None)
                     continue
-                cers.append(cer(nzz_span, vlm_text))
+                cers.append(cer(nzz_span, vlm_text, norm=True))
                 v = judge_pair(vlm, fit(img, args.max_side), nzz_span, vlm_text)
                 verdicts.append({"x": "nzz", "y": "vlm", "tie": "tie"}[v])
             rec = {"page_id": r["page_id"], "year": r["year"], "verdicts": verdicts,

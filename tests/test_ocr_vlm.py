@@ -35,7 +35,7 @@ def test_cer_wer():
     assert cer("abcd", "abxd") == 0.25
     assert cer("", "") == 0 and cer("", "x") == 1
     assert wer("a b c d", "a x c d") == 0.25
-    assert cer("wider-\nlegen", "widerlegen") == 0  # hyphenation is not an error
+    assert cer("wider-\nlegen", "widerlegen", norm=True) == 0  # hyphenation is not an error
 
 
 def test_split_rows_cuts_in_whitespace():
