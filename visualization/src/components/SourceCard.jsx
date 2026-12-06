@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export default function SourceCard({ source, index, th, serif, relevanceLabel, dark, idPrefix }) {
+export default function SourceCard({ source, index, th, serif, relevanceLabel, historicalLabel, dark, idPrefix }) {
   const [open, setOpen] = useState(false);
   const toggle = () => setOpen(o => !o);
   const handleKeyDown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
@@ -31,6 +31,11 @@ export default function SourceCard({ source, index, th, serif, relevanceLabel, d
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {source.corpus === 'historical' && (
+              <span style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', padding: '1px 6px', border: `1px solid ${th.accent}`, color: th.accent, fontFamily: 'Inter,sans-serif' }}>
+                {historicalLabel}
+              </span>
+            )}
             <span style={{ fontSize: 11, color: th.textMuted, fontFamily: 'Inter,sans-serif' }}>
               {source.date}
             </span>
