@@ -44,7 +44,8 @@ dev:
 
 # ─── MLflow ───────────────────────────────────────────────────────────────────
 mlflow:
-	.venv/bin/mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
+	# job workers off: mlflow 3.x starts them with a broken script path ("can't open file .../None")
+	MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false .venv/bin/mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 
 # ─── Tests ────────────────────────────────────────────────────────────────────
 test:

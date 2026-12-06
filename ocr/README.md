@@ -90,3 +90,57 @@ python scripts/ocr_benchmark.py score --exp data/gt_experiment/default --mlflow
 source on the gold tiles they all cover -> `benchmark/summary.md` + `scores.csv`: diplomatic `cer`/`wer`,
 `cer_norm` (long s, hyphenation, whitespace normalised), order-independent `recall_cer`/`precision_cer`, a 95 %
 bootstrap CI of the CER and CER per decade. `ocr.text.cer` is diplomatic by default; pass `norm=True` to normalise.
+
+### Silver reference, PERO-OCR, preprocessing and column order
+- `score --reference <source>` scores against a transcript source instead of gold, e.g. the post-corrected
+  Qwen transcription of 360 pages (`local_Qwen_Qwen3-VL-8B-Instruct_post`, CER 0.012 on gold); `--sources`
+  limits the scored sources (glob), `--by-decade` adds the decade table. `validate <silver> <gold>` compares
+  both rankings (Kendall tau). `run --per-year N` samples slow engines evenly over 1780–1815; `run --mlflow`
+  logs progress per page, `score --mlflow` the metrics plus `cer.png` / `speed_vs_cer.png`.
+- `pero:<model_dir/config.ini>`: PERO-OCR (TU Brno), needs Python <= 3.10 (`PERO_PYTHON`, `PERO_SCRIPT`).
+  Kraken on the GPU with `KRAKEN_DEVICE=cuda:0`; extra Tesseract models via `TESSDATA_PREFIX`
+  (`frak2021`, `german_print` from UB Mannheim).
+- Preprocessing as a spec suffix (`ocr/preprocess.py`): `@norm` (background normalisation),
+  `@sauvola`, `@contrast`, `@up15`/`@up2`, `@sharp`, `@cols` (cut into columns). For Tesseract,
+  `cols=1` instead reorders the recognised words by column (Tesseract's lines run across the column rule).
+- Best classic setup so far: `tesseract:lang=german_print,cols=1@norm` (gold CER 0.030 / WER 0.086,
+  silver weighted CER 0.118 / WER 0.217, ~5 s/page). PERO has fewer character errors on silver but more
+  word errors (missing umlauts); Kraken loses ~20 % of the text in its line segmentation.
+
+```bash
+export TESSDATA_PREFIX=models/tessdata
+python scripts/ocr_benchmark.py run --exp data/ocr_benchmark/silver --per-year 2 --mlflow \
+    --engines tesseract:lang=german_print,cols=1@norm
+python scripts/ocr_benchmark.py score --exp data/ocr_benchmark/silver \
+    --reference local_Qwen_Qwen3-VL-8B-Instruct_post --sources 'tesseract*' 'pero*' --mlflow
+python scripts/ocr_benchmark.py validate data/ocr_benchmark/silver/benchmark_vs_local_Qwen_Qwen3-VL-8B-Instruct_post \
+    data/ocr_benchmark/default/benchmark
+```
+
+### LLM post-correction (tested, not used)
+`llmcorrect --model <ollama model>` sends the OCR text in chunks of 20 lines to a local text-only LLM
+(`ocr/llm_correct.py`; answers that differ too much from the input are discarded) and writes
+`<source>_llm_<model>`; it counts words fixed / broken against the reference. On the 28 gold tiles it does not
+pay off for `tesseract:lang=german_print,cols=1@norm`:
+
+| | CER | WER | s/page | words fixed / broken |
+|---|---|---|---|---|
+| Tesseract alone | 0.031 | 0.088 | 5 | – |
+| + gemma4 (8B, `--think`) | 0.035 | 0.088 | ~84 | 25 / 20 |
+| + llama3.1:8b | 0.050 | 0.133 | ~26 | 83 / 219 |
+
+qwen3:4b produced no usable answer. The model fixes real misreadings (Kruppen → Truppen) but also modernises the
+period spelling (Sizungen → Sitzungen, Erndte → Ernte, sammt → samt) despite the prompt, and costs 15× the OCR time.
+Modern spelling for search belongs in a separate normalisation step, not in the archive text.
+
+## Full run over all scans (`scripts/ocr_full_run.py`)
+Reads all 16,720 huGO pages with the benchmark winner (`tesseract:lang=german_print,cols=1@norm`), using exactly the
+benchmark's tiling (4 bands, grey JPEG q92): the output for a benchmark page is identical to its benchmark transcript.
+Writes `data/ocr_full/<engine>/<year>/<file>.json|txt` with the index.csv metadata (`page_id` as in `historical/`,
+e.g. `nzz_17800112_01`), resumable, failed pages in `errors.jsonl`. 20 processes on 24 cores: ~6,400 pages/h.
+
+```bash
+export TESSDATA_PREFIX=models/tessdata
+python scripts/ocr_full_run.py --scans data/nzz_scans --limit 20   # smoke test
+python scripts/ocr_full_run.py --scans data/nzz_scans --mlflow     # all pages; progress + ETA in MLflow
+```

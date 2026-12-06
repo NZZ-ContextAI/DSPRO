@@ -78,3 +78,76 @@ def postprocess(text: str, ocr: str = None, lexicon=None, exclude=None, **vote_k
     if ocr and lexicon is not None:
         text, _ = vote_with_ocr(text, ocr, lexicon, exclude=exclude, **vote_kw)
     return text
+
+
+# ─── lexicon correction of classic OCR output ─────────────────────────────────
+
+_LETTERS = "abcdefghijklmnopqrstuvwxyzäöüßABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ"
+# typical Fraktur OCR confusions that are not a single character edit
+_MULTI = [("rn", "m"), ("m", "rn"), ("ii", "ü"), ("ü", "ii"), ("ni", "m"), ("in", "m"), ("ck", "k"), ("tz", "z")]
+
+
+def _edits1(word: str) -> set:
+    """Every string one deletion, substitution, insertion or swap away, plus the multi-char confusions."""
+    splits = [(word[:i], word[i:]) for i in range(len(word) + 1)]
+    out = {a + b[1:] for a, b in splits if b}
+    out |= {a + c + b[1:] for a, b in splits if b for c in _LETTERS}
+    out |= {a + c + b for a, b in splits for c in _LETTERS}
+    out |= {a + b[1] + b[0] + b[2:] for a, b in splits if len(b) > 1}
+    for x, y in _MULTI:
+        i = word.find(x)
+        while i >= 0:
+            out.add(word[:i] + y + word[i + len(x):])
+            i = word.find(x, i + 1)
+    out.discard(word)
+    return out
+
+
+def lexicon_correct(text: str, lexicon, exclude: collections.Counter = None, known: int = 20,
+                    min_count: int = 50, ratio: float = 20.0, min_len: int = 3) -> tuple:
+    """Replace rare OCR words by a frequent lexicon word one edit away.
+
+    A word with at least ``known`` occurrences is left alone (real historical spellings recur).
+    Otherwise the most frequent candidate one edit away (``_edits1``) replaces it if it occurs at
+    least ``min_count`` times and ``ratio`` times more often than the word itself. Capitalisation
+    of the first letter is kept; punctuation, numbers and layout are untouched. ``exclude`` holds
+    word counts to subtract from the lexicon (the NZZ OCR of the same page, so it cannot hint).
+    Returns ``(new_text, changes)``.
+    """
+    exclude = exclude or {}
+    cache = {}
+
+    def freq(w):
+        return max(lexicon.get(w, 0) - exclude.get(w, 0), 0)
+
+    def best(word):
+        if word in cache:
+            return cache[word]
+        own, fix = freq(word), None
+        if own < known:  # candidates keep the case of the first letter ("Die" must not become "die")
+            cands = [(freq(c), c) for c in _edits1(word) if c[:1].isupper() == word[:1].isupper()]
+            f, c = max(cands, default=(0, None))
+            if c and f >= min_count and f >= ratio * max(own, 1):
+                fix = c
+        cache[word] = fix
+        return fix
+
+    changes = []
+
+    def sub(m):
+        w = m.group()
+        if len(w) < min_len:
+            return w
+        low_form = w[0].lower() + w[1:]
+        if freq(w) >= known or (w[0].isupper() and freq(low_form) >= known):  # known, also at a sentence start
+            return w
+        fix = best(w)
+        if fix is None and w[0].isupper() and len(w) > 1:  # sentence start: try the lower-case form
+            low = best(low_form)
+            fix = low[0].upper() + low[1:] if low else None
+        if fix is None:
+            return w
+        changes.append((w, fix))
+        return fix
+
+    return _WORD.sub(sub, text), changes
