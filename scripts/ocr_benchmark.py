@@ -28,6 +28,7 @@ import argparse
 import fnmatch
 import json
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -445,6 +446,54 @@ def cmd_postcorrect(args) -> None:
         print(f"{src} -> {out.name}: {n} words changed")
 
 
+def cmd_llmcorrect(args) -> None:
+    from ocr.llm_correct import correct, word_changes
+
+    pages = load_pages(args.exp)
+    ref = silver_tiles(args.exp, args.reference) if args.reference else gold_tiles(args.exp)
+    if args.only_gold:
+        keep = {t.rsplit("_t", 1)[0] for t in gold_tiles(args.exp)}
+        pages = [p for p in pages if p["page_id"] in keep]
+    if args.per_year:
+        pages = per_year(pages, args.per_year)
+    tag = re.sub(r"[^A-Za-z0-9]+", "", args.model) + ("_think" if args.think else "")
+    for src in args.sources:
+        d = args.exp / "transcripts" / src
+        out = args.exp / "transcripts" / f"{src}_llm_{tag}"
+        out.mkdir(exist_ok=True)
+        total = {"fixed": 0, "broken": 0, "other": 0, "sent": 0, "rejected": 0, "seconds": 0.0}
+        todo = [p for p in pages if (d / f"{p['page_id']}.json").exists()]
+        for i, page in enumerate(todo, 1):
+            path = out / f"{page['page_id']}.json"
+            if path.exists():
+                rec = json.loads(path.read_text(encoding="utf-8"))
+            else:
+                rec = json.loads((d / path.name).read_text(encoding="utf-8"))
+                tiles, stats = [], []
+                for k, text in enumerate(rec["tile_texts"]):
+                    text = to_gold_conventions(text)
+                    new, st = correct(text, args.model, page["year"], think=args.think)
+                    tid = f"{page['page_id']}_t{k}"
+                    st["words"] = word_changes(text, new, ref[tid]) if tid in ref else None
+                    tiles.append(new)
+                    stats.append(st)
+                rec = rec | {"tile_texts": tiles, "text": "\n".join(tiles),
+                             "seconds": rec.get("seconds", 0) + sum(st["seconds"] for st in stats),
+                             "settings": {**rec.get("settings", {}), "postcorrect": f"llm:{args.model}"},
+                             "postcorrect": {"from": src, "model": args.model, "tiles": stats}}
+                path.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+                (out / f"{page['page_id']}.txt").write_text(rec["text"] + "\n", encoding="utf-8")
+            for st in rec["postcorrect"]["tiles"]:
+                for key in ("sent", "rejected", "seconds"):
+                    total[key] += st[key]
+                for key, v in (st["words"] or {}).items():
+                    total[key] += v
+            print(f"\r{out.name}: {i}/{len(todo)} pages", end="", flush=True)
+        print(f"\n{src} -> {out.name}: {total['fixed']} words fixed, {total['broken']} broken, "
+              f"{total['other']} other; {total['rejected']}/{total['sent']} chunks rejected, "
+              f"{total['seconds'] / max(len(todo), 1):.1f} s/page")
+
+
 def cmd_validate(args) -> None:
     import pandas as pd
 
@@ -482,11 +531,19 @@ def main(argv=None) -> None:
     pc.add_argument("--lexicon", type=Path, default=Path("data/gt_experiment/nzz_lexicon.json"),
                     help="word frequencies of the whole NZZ OCR (scripts/gt_experiment.py postprocess builds it)")
     pc.add_argument("--scans-root", type=Path, default=Path("."), help="folder the pdf paths in pages.json start from")
+    lc = sub.add_parser("llmcorrect", help="correct existing transcripts with a local LLM (Ollama)")
+    lc.add_argument("--exp", type=Path, default=DEFAULT_EXP)
+    lc.add_argument("--sources", nargs="+", required=True)
+    lc.add_argument("--model", required=True, help="Ollama model, e.g. gemma4")
+    lc.add_argument("--reference", help="silver source for the fixed/broken word count (default: gold)")
+    lc.add_argument("--think", action="store_true", help="let the model reason first (gemma4 always does)")
+    lc.add_argument("--only-gold", action="store_true")
+    lc.add_argument("--per-year", type=int)
     v = sub.add_parser("validate", help="compare the ranking of two score runs")
     v.add_argument("primary", type=Path, help="benchmark folder with summary.csv (e.g. silver)")
     v.add_argument("check", type=Path, help="benchmark folder to check it against (e.g. gold)")
     args = ap.parse_args(argv)
-    {"run": cmd_run, "score": cmd_score, "postcorrect": cmd_postcorrect, "validate": cmd_validate}[args.cmd](args)
+    {"run": cmd_run, "score": cmd_score, "postcorrect": cmd_postcorrect, "llmcorrect": cmd_llmcorrect, "validate": cmd_validate}[args.cmd](args)
 
 
 if __name__ == "__main__":

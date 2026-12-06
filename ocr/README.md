@@ -116,3 +116,31 @@ python scripts/ocr_benchmark.py score --exp data/ocr_benchmark/silver \
 python scripts/ocr_benchmark.py validate data/ocr_benchmark/silver/benchmark_vs_local_Qwen_Qwen3-VL-8B-Instruct_post \
     data/ocr_benchmark/default/benchmark
 ```
+
+### LLM post-correction (tested, not used)
+`llmcorrect --model <ollama model>` sends the OCR text in chunks of 20 lines to a local text-only LLM
+(`ocr/llm_correct.py`; answers that differ too much from the input are discarded) and writes
+`<source>_llm_<model>`; it counts words fixed / broken against the reference. On the 28 gold tiles it does not
+pay off for `tesseract:lang=german_print,cols=1@norm`:
+
+| | CER | WER | s/page | words fixed / broken |
+|---|---|---|---|---|
+| Tesseract alone | 0.031 | 0.088 | 5 | – |
+| + gemma4 (8B, `--think`) | 0.035 | 0.088 | ~84 | 25 / 20 |
+| + llama3.1:8b | 0.050 | 0.133 | ~26 | 83 / 219 |
+
+qwen3:4b produced no usable answer. The model fixes real misreadings (Kruppen → Truppen) but also modernises the
+period spelling (Sizungen → Sitzungen, Erndte → Ernte, sammt → samt) despite the prompt, and costs 15× the OCR time.
+Modern spelling for search belongs in a separate normalisation step, not in the archive text.
+
+## Full run over all scans (`scripts/ocr_full_run.py`)
+Reads all 16,720 huGO pages with the benchmark winner (`tesseract:lang=german_print,cols=1@norm`), using exactly the
+benchmark's tiling (4 bands, grey JPEG q92): the output for a benchmark page is identical to its benchmark transcript.
+Writes `data/ocr_full/<engine>/<year>/<file>.json|txt` with the index.csv metadata (`page_id` as in `historical/`,
+e.g. `nzz_17800112_01`), resumable, failed pages in `errors.jsonl`. 20 processes on 24 cores: ~6,400 pages/h.
+
+```bash
+export TESSDATA_PREFIX=models/tessdata
+python scripts/ocr_full_run.py --scans data/nzz_scans --limit 20   # smoke test
+python scripts/ocr_full_run.py --scans data/nzz_scans --mlflow     # all pages; progress + ETA in MLflow
+```
