@@ -5,7 +5,9 @@ import sys
 import threading
 from collections import Counter
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Literal, Optional
+
+import chromadb
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,13 +17,13 @@ from pydantic import BaseModel
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../src"))
 
 from config import (
-    CHROMA_PATH, CHROMA_COLLECTION,
+    CHROMA_PATH, CHROMA_COLLECTION, CHROMA_COLLECTION_HISTORICAL,
     USE_RERANKING, EVAL_TOP_K_RETRIEVAL, EVAL_TOP_K_FINAL,
     LLM_MODEL, LLM_TEMPERATURE, LLM_MAX_TOKENS, LLM_KEEP_ALIVE,
     USE_FULL_ARTICLE, USE_RRF, RRF_K,
 )
 from embed import get_chroma_collection
-from retrieval import load_models, retrieve, build_bm25_index
+from retrieval import load_models, retrieve_corpora, build_bm25_index
 from generate import _build_context, _load_prompt, _is_relevant, fetch_full_article_chunks
 
 import ollama as _ollama
@@ -88,11 +90,31 @@ def _generate_topics() -> None:
         print(f"[topics] Fehler: {exc}")
 
 
+def _load_historical():
+    """Historische Collection nur laden, wenn sie existiert und Chunks hat (nicht leer anlegen)."""
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    if CHROMA_COLLECTION_HISTORICAL not in [c.name for c in client.list_collections()]:
+        print(f"[corpus] {CHROMA_COLLECTION_HISTORICAL} fehlt — nur moderner Bestand verfügbar")
+        return None
+    col = client.get_collection(CHROMA_COLLECTION_HISTORICAL)
+    if col.count() == 0:
+        return None
+    return col, build_bm25_index(col, corpus="historical")
+
+
+def _corpora_available() -> list[str]:
+    return list(_state.get("corpora", {}))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _state["collection"]          = get_chroma_collection(CHROMA_PATH, CHROMA_COLLECTION)
     _state["model"], _state["reranker"] = load_models(use_reranking=True)
     _state["bm25_index"] = build_bm25_index(_state["collection"])
+    _state["corpora"] = {"modern": (_state["collection"], _state["bm25_index"])}
+    historical = _load_historical()
+    if historical:
+        _state["corpora"]["historical"] = historical
     _ollama.chat(
         model=LLM_MODEL,
         keep_alive=LLM_KEEP_ALIVE,
@@ -116,6 +138,7 @@ app.add_middleware(
 
 class QueryRequest(BaseModel):
     question: str
+    corpus:   Literal["modern", "historical", "both"] = "modern"
 
 
 class ConfigPatch(BaseModel):
@@ -168,6 +191,7 @@ def _build_sources(chunks: list[dict]) -> list[dict]:
             "article_id": chunk["article_id"],
             "category":   chunk.get("category", ""),
             "author":     chunk.get("author", ""),
+            "corpus":     chunk.get("corpus", "modern"),
         }
         for i, chunk in enumerate(filtered, 1)
     ]
@@ -211,7 +235,8 @@ def get_topics():
 @app.get("/config")
 def get_config():
     with _config_lock:
-        return {**_runtime_config, "reranker_available": _state.get("reranker") is not None}
+        return {**_runtime_config, "reranker_available": _state.get("reranker") is not None,
+                "corpora_available": _corpora_available()}
 
 
 @app.patch("/config")
@@ -219,7 +244,8 @@ def patch_config(body: ConfigPatch):
     with _config_lock:
         for key, val in body.model_dump(exclude_none=True).items():
             _runtime_config[key] = val
-    return {**_runtime_config, "reranker_available": _state.get("reranker") is not None}
+    return {**_runtime_config, "reranker_available": _state.get("reranker") is not None,
+            "corpora_available": _corpora_available()}
 
 
 @app.post("/query/stream")
@@ -227,21 +253,25 @@ def query_stream(req: QueryRequest):
     question = req.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Empty question")
+    wanted = ["modern", "historical"] if req.corpus == "both" else [req.corpus]
+    missing = [c for c in wanted if c not in _state["corpora"]]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Bestand nicht geladen: {', '.join(missing)}")
 
     with _config_lock:
         cfg = dict(_runtime_config)
 
     def event_stream():
         reranker   = _state["reranker"] if cfg["use_reranking"] else None
-        bm25_index = _state["bm25_index"] if cfg["use_rrf"] else None
-        chunks = retrieve(
+        corpora    = {c: (col, bm25 if cfg["use_rrf"] else None)
+                      for c, (col, bm25) in _state["corpora"].items() if c in wanted}
+        chunks = retrieve_corpora(
             question,
             _state["model"],
-            _state["collection"],
+            corpora,
             reranker,
             top_k_retrieval=cfg["top_k_retrieval"],
             top_k_rerank=cfg["top_k_final"],
-            bm25_index=bm25_index,
             rrf_k=RRF_K,
         )
 
@@ -251,8 +281,11 @@ def query_stream(req: QueryRequest):
             return
 
         if cfg["use_full_article"]:
-            article_ids = list(dict.fromkeys(c["article_id"] for c in chunks))
-            chunks = fetch_full_article_chunks(article_ids, _state["collection"])
+            full = []
+            for c, (col, _) in corpora.items():
+                article_ids = list(dict.fromkeys(ch["article_id"] for ch in chunks if ch.get("corpus", "modern") == c))
+                full += fetch_full_article_chunks(article_ids, col, corpus=c)
+            chunks = full
 
         system_prompt = _load_prompt("system_prompt.md")
         context       = _build_context(chunks)

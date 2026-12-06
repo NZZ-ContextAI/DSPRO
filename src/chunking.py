@@ -21,6 +21,7 @@ def chunk_article(row: pd.Series) -> list[dict]:
 
         if len(chunk_text.strip()) > 20:
             chunks.append({
+                "corpus":         "modern",
                 "article_id":     article_id,
                 "chunk_id":       f"{article_id}-{index}",
                 "chunk_index":    index,

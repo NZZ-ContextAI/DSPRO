@@ -168,7 +168,9 @@ export default function App() {
     llm_temperature:    0.2,
     show_follow_ups:    false,
     reranker_available: true,
+    corpora_available:  null, // null = unbekannt (Mock-Modus): alle Bestände wählbar
   });
+  const [corpus, setCorpus] = useState(() => localStorage.getItem('nzz_corpus') || 'modern');
   const [showSettings, setShowSettings] = useState(false);
 
   const [topics,        setTopics]        = useState([]);
@@ -310,6 +312,15 @@ export default function App() {
     });
   }, []);
 
+  const corpusAvailable = c => {
+    const avail = config.corpora_available;
+    if (!avail) return true;
+    return c === 'both' ? avail.includes('modern') && avail.includes('historical') : avail.includes(c);
+  };
+  // gewählter Bestand, falls (noch) nicht geladen: zurück auf den modernen
+  const activeCorpus = corpusAvailable(corpus) ? corpus : 'modern';
+  const chooseCorpus = c => { setCorpus(c); localStorage.setItem('nzz_corpus', c); };
+
   const submit = useCallback(q => {
     const question = (q || query_).trim();
     if (!question || loading) return;
@@ -325,7 +336,7 @@ export default function App() {
     (async () => {
       try {
         let firstToken = true;
-        for await (const event of queryStream(question, signal)) {
+        for await (const event of queryStream(question, signal, activeCorpus)) {
           if (generationRef.current !== gen) break;
 
           if (event.type === 'token') {
@@ -369,7 +380,7 @@ export default function App() {
         setError(err.message || 'Backend nicht erreichbar. Ist der API-Server gestartet?');
       }
     })();
-  }, [query_, loading, persistToHistory]);
+  }, [query_, loading, persistToHistory, activeCorpus]);
 
   const handleKey = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
@@ -548,7 +559,7 @@ export default function App() {
                         ? msg.sources.filter(s => cited.has(s.id))
                         : msg.sources;
                       return visible.map((s, i) => (
-                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} dark={dark} idPrefix={idPrefix} />
+                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} dark={dark} idPrefix={idPrefix} />
                       ));
                     })()}
                     {config.show_follow_ups && msg.followUps?.length > 0 && isLast && !loading && (
@@ -587,6 +598,26 @@ export default function App() {
       <div style={{ background: `linear-gradient(transparent,${th.bg} 32%)`, padding: `16px ${px} 22px`, transition: 'background 0.2s', flexShrink: 0 }}>
         <div style={{ maxWidth, margin: '0 auto' }}>
           <div style={{ paddingLeft: showSidebar ? 234 : 0 }}>
+            <div role="radiogroup" aria-label={t.corpusLabel} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 9, fontWeight: 700, color: th.textMuted, letterSpacing: '0.12em', textTransform: 'uppercase', fontFamily: SANS, marginRight: 4 }}>{t.corpusLabel}</span>
+              {[['modern', t.corpusModern], ['historical', t.corpusHistorical], ['both', t.corpusBoth]].map(([c, label]) => {
+                const avail  = corpusAvailable(c);
+                const active = activeCorpus === c;
+                return (
+                  <button
+                    key={c}
+                    role="radio"
+                    aria-checked={active}
+                    disabled={!avail || loading}
+                    title={avail ? undefined : t.corpusUnavailable}
+                    onClick={() => chooseCorpus(c)}
+                    style={{ padding: '4px 10px', fontSize: 11, fontFamily: SANS, fontWeight: active ? 700 : 500, border: `1px solid ${active ? th.accent : th.borderLight}`, background: active ? th.accent : 'transparent', color: active ? (dark ? '#000' : '#fff') : avail ? th.textMid : th.textFaint, cursor: avail && !loading ? 'pointer' : 'not-allowed', opacity: avail ? 1 : 0.5, transition: 'all 0.15s' }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
             <div
               style={{ display: 'flex', background: th.inputBg, border: `1px solid ${th.borderLight}`, borderTop: `2px solid ${th.text}`, overflow: 'hidden', transition: 'border-color 0.15s,background 0.2s', boxShadow: `0 1px 8px rgba(0,0,0,${dark ? 0.35 : 0.05})` }}
               onFocusCapture={e => e.currentTarget.style.borderTopColor = th.accent}

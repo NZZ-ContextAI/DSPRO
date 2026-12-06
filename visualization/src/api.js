@@ -36,7 +36,7 @@ export async function fetchTopics() {
   }
 }
 
-export async function* queryStream(question, signal) {
+export async function* queryStream(question, signal, corpus = 'modern') {
   if (USE_MOCK || !API_URL) {
     const data = getResponse(question);
     for (let i = 0; i < data.answer.length; i += 4) {
@@ -51,7 +51,7 @@ export async function* queryStream(question, signal) {
   const res = await fetch(`${API_URL}/query/stream`, {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify({ question }),
+    body:    JSON.stringify({ question, corpus }),
     signal,
   });
 
