@@ -30,16 +30,17 @@ def embed_chunks(model: SentenceTransformer, texts: list[str]) -> list[list[floa
 
 
 _BASE_META_COLS     = ["article_id", "chunk_index", "title", "category"]
-_OPTIONAL_META_COLS = ["author", "published_date"]
+_OPTIONAL_META_COLS = ["author", "published_date", "corpus"]
 
 
 def upload_to_chroma(
     collection: chromadb.Collection,
     df: pd.DataFrame,
     embeddings: list[list[float]],
+    extra_meta: list[str] = (),
 ) -> None:
     print(f"Speichere {len(embeddings)} Chunks in ChromaDB...")
-    meta_cols  = _BASE_META_COLS + [c for c in _OPTIONAL_META_COLS if c in df.columns]
+    meta_cols  = _BASE_META_COLS + [c for c in _OPTIONAL_META_COLS if c in df.columns] + list(extra_meta)
     batch_size = 500
 
     for start in range(0, len(df), batch_size):

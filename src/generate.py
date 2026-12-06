@@ -45,11 +45,13 @@ def _build_context(chunks: list[dict]) -> str:
             meta += f" | Datum: {chunk['published_date']}"
         if chunk.get("category"):
             meta += f" | Ressort: {chunk['category']}"
+        if chunk.get("corpus") == "historical":
+            meta += " | Bestand: historisch (Zürcher Zeitung 1780–1815, maschinell erkannter Frakturtext)"
         parts.append(f"{meta}\n{chunk['chunk_text']}")
     return "\n\n---\n\n".join(parts)
 
 
-def fetch_full_article_chunks(article_ids: list[str], collection) -> list[dict]:
+def fetch_full_article_chunks(article_ids: list[str], collection, corpus: str = "modern") -> list[dict]:
     if not article_ids:
         return []
 
@@ -69,6 +71,7 @@ def fetch_full_article_chunks(article_ids: list[str], collection) -> list[dict]:
                 "title":          meta.get("title", ""),
                 "category":       meta.get("category", ""),
                 "published_date": meta.get("published_date", ""),
+                "corpus":         meta.get("corpus", corpus),
             })
 
     chunks = []

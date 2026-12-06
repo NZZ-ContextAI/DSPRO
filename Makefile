@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 NVM   := export NVM_DIR="$$HOME/.nvm" && . "$$HOME/.nvm/nvm.sh"
 
-.PHONY: setup ingest experiment demo mlflow test api frontend dev
+.PHONY: setup ingest ingest-historical experiment demo mlflow test api frontend dev
 
 # ─── Setup ────────────────────────────────────────────────────────────────────
 setup:
@@ -13,6 +13,11 @@ ingest:
 
 ingest-reset:
 	.venv/bin/python src/ingest.py --reset
+
+# Historischer Bestand (Zürcher Zeitung 1780–1815) in eigene Collection; vorher Kopie von data/chroma.
+# Einen Lauf rückgängig machen: .venv/bin/python src/ingest_historical.py --delete-run <RUN_ID>
+ingest-historical:
+	.venv/bin/python src/ingest_historical.py --backup
 
 experiment:
 	.venv/bin/python src/experiment.py

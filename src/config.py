@@ -7,8 +7,17 @@ BASE_DIR = os.path.dirname(os.path.dirname(__file__))
 
 NZZ_JSON_GLOB = os.path.join(BASE_DIR, "data", "raw", "articles_*.json")
 
-CHROMA_PATH       = os.path.join(BASE_DIR, "data", "chroma")
+CHROMA_PATH       = os.getenv("CHROMA_PATH", os.path.join(BASE_DIR, "data", "chroma"))
 CHROMA_COLLECTION = "chunks"
+
+# Historischer Bestand (Zürcher Zeitung 1780–1815, OCR der huGO-Scans) in eigener Collection:
+# ein misslungener Import lässt sich löschen, ohne den modernen Bestand anzufassen.
+CHROMA_COLLECTION_HISTORICAL = "chunks_historical"
+HISTORICAL_OCR_DIR = os.getenv("HISTORICAL_OCR_DIR", os.path.join(
+    BASE_DIR, "data", "ocr_full", "tesseract_psm_3_lang_german_print_cols_1_norm"))
+
+# Korpus -> Collection; jeder Chunk trägt sein Korpus zusätzlich im Metadatenfeld "corpus"
+CORPORA = {"modern": CHROMA_COLLECTION, "historical": CHROMA_COLLECTION_HISTORICAL}
 
 # Artikel kürzer als X Zeichen werden beim Preprocessing gefiltert
 MIN_TEXT_LENGTH = 100
@@ -24,7 +33,7 @@ USE_RERANKING  = False
 USE_RRF = True
 RRF_K   = 60  # Dämpfungskonstante, Standard ist 60
 
-MLFLOW_TRACKING_URI = f"sqlite:///{os.path.join(BASE_DIR, 'mlflow.db')}"
+MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", f"sqlite:///{os.path.join(BASE_DIR, 'mlflow.db')}")
 MLFLOW_EXPERIMENT   = "rag-evaluation"
 
 LLM_MODEL       = "llama3.1:8b"
