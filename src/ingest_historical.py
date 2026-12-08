@@ -13,6 +13,7 @@ Rückverfolgbarkeit:
 
     python src/ingest_historical.py --limit 50 --dry-run   # nur zählen
     python src/ingest_historical.py --backup               # alles, vorher Kopie von data/chroma
+    python src/ingest_historical.py --source nzz           # Vergleichsindex mit der alten NZZ-OCR (#39)
 """
 import argparse
 import json
@@ -27,10 +28,14 @@ from pathlib import Path
 
 import pandas as pd
 
-from config import (CHROMA_COLLECTION, CHROMA_COLLECTION_HISTORICAL, CHROMA_PATH, CHUNK_OVERLAP,
-                    CHUNK_SIZE, EMBEDDING_MODEL, HISTORICAL_OCR_DIR, MLFLOW_TRACKING_URI)
+from config import (CHROMA_COLLECTION, CHROMA_COLLECTION_HISTORICAL, CHROMA_COLLECTION_HISTORICAL_NZZ,
+                    CHROMA_PATH, CHUNK_OVERLAP, CHUNK_SIZE, EMBEDDING_MODEL, HISTORICAL_OCR_DIR,
+                    MLFLOW_TRACKING_URI, SCANS_DIR)
 
 CORPUS = "historical"
+# Textquelle -> Collection. "tesseract" ist der Produktivindex, "nzz" nur zum Vergleich (#39).
+COLLECTIONS = {"tesseract": CHROMA_COLLECTION_HISTORICAL, "nzz": CHROMA_COLLECTION_HISTORICAL_NZZ}
+NZZ_ENGINE = "nzz-ocr (huGO)"
 MIN_PAGE_CHARS = 200  # leere Seiten, Beilagen mit nur Ornamenten
 
 _MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
@@ -122,22 +127,42 @@ def _log_mlflow(run_id: str, params: dict, metrics: dict) -> None:
         print(f"[mlflow] nicht geloggt: {exc}")
 
 
-def historical_collection():
+def load_nzz_pages(scans: Path, years=None, limit: int = None) -> list:
+    """Dieselben Seiten mit der OCR, die die NZZ neben jedes PDF gelegt hat (gleiche Felder wie load_pages)."""
+    import csv
+
+    with (Path(scans) / "index.csv").open(encoding="utf-8", newline="") as f:
+        rows = [r for r in csv.DictReader(f) if not years or int(r["datum"][:4]) in years]
+    pages = []
+    for r in sorted(rows, key=lambda r: r["pdf"])[:limit]:
+        txt = (Path(scans) / r["pdf"]).with_suffix(".txt")
+        if not txt.exists():
+            continue
+        pages.append({"page_id": f"nzz_{r['datum'].replace('-', '')}_{int(r['seite']):02d}",
+                      "file": Path(r["pdf"]).stem, "date": r["datum"], "year": int(r["datum"][:4]),
+                      "page_nr": r["seite"], "pdf": r["pdf"], "engine": NZZ_ENGINE,
+                      "text": txt.read_text(encoding="utf-8", errors="replace")})
+    return pages
+
+
+def historical_collection(name: str = CHROMA_COLLECTION_HISTORICAL):
     from embed import get_chroma_collection
 
-    assert CHROMA_COLLECTION_HISTORICAL != CHROMA_COLLECTION, "historisch und modern brauchen eigene Collections"
-    return get_chroma_collection(CHROMA_PATH, CHROMA_COLLECTION_HISTORICAL)
+    assert name != CHROMA_COLLECTION, "historisch und modern brauchen eigene Collections"
+    return get_chroma_collection(CHROMA_PATH, name)
 
 
 def ingest(ocr_dir: Path, years=None, limit: int = None, reset: bool = False, backup: bool = False,
-           dry_run: bool = False) -> str:
+           dry_run: bool = False, source: str = "tesseract", scans: Path = Path(SCANS_DIR)) -> str:
     run_id = time.strftime("%Y%m%d-%H%M%S")
-    pages = load_pages(ocr_dir, years, limit)
+    name = COLLECTIONS[source]
+    pages = load_nzz_pages(scans, years, limit) if source == "nzz" else load_pages(ocr_dir, years, limit)
     if not pages:
-        raise SystemExit(f"Keine OCR-Seiten unter {ocr_dir} (zuerst scripts/ocr_full_run.py laufen lassen)")
+        raise SystemExit(f"Keine Seiten für Quelle {source} gefunden")
     chunks = [c for rec in pages for c in chunk_page(rec, run_id)]
     engines = sorted({rec["engine"] for rec in pages})
-    print(f"Seiten: {len(pages):,}  ->  Chunks: {len(chunks):,}  (OCR: {', '.join(engines)})  Lauf: {run_id}")
+    print(f"Seiten: {len(pages):,}  ->  Chunks: {len(chunks):,}  (OCR: {', '.join(engines)})  "
+          f"-> {name}  Lauf: {run_id}")
     if dry_run or not chunks:
         return run_id
 
@@ -149,26 +174,27 @@ def ingest(ocr_dir: Path, years=None, limit: int = None, reset: bool = False, ba
         backup_chroma()
     if reset:
         client = chromadb.PersistentClient(path=CHROMA_PATH)
-        if CHROMA_COLLECTION_HISTORICAL in [c.name for c in client.list_collections()]:
-            client.delete_collection(CHROMA_COLLECTION_HISTORICAL)
-            print(f"Collection {CHROMA_COLLECTION_HISTORICAL} geleert (moderner Bestand unberührt).")
+        if name in [c.name for c in client.list_collections()]:
+            client.delete_collection(name)
+            print(f"Collection {name} geleert (andere Collections unberührt).")
 
     df = pd.DataFrame(chunks)
-    collection = historical_collection()
+    collection = historical_collection(name)
     t0 = time.time()
     embeddings = embed_chunks(load_model(EMBEDDING_MODEL), df["chunk_text"].tolist())
     upload_to_chroma(collection, df, embeddings, extra_meta=["page_id", "file", "year", "pdf", "ocr_engine", "ingest_run"])
-    _log_mlflow(run_id, {"ocr_dir": str(ocr_dir), "ocr_engine": ", ".join(engines), "embedding_model": EMBEDDING_MODEL,
-                         "collection": CHROMA_COLLECTION_HISTORICAL, "chunk_size": CHUNK_SIZE,
+    _log_mlflow(run_id, {"source": source, "ocr_dir": str(scans if source == "nzz" else ocr_dir),
+                         "ocr_engine": ", ".join(engines), "embedding_model": EMBEDDING_MODEL,
+                         "collection": name, "chunk_size": CHUNK_SIZE,
                          "chunk_overlap": CHUNK_OVERLAP, "git_commit": _git_commit(), "reset": reset},
                 {"pages": len(pages), "chunks": len(chunks), "collection_count": collection.count(),
                  "seconds": time.time() - t0})
-    print(f"\n✓ Lauf {run_id}: {len(chunks):,} Chunks — {collection.count():,} in {CHROMA_COLLECTION_HISTORICAL}")
+    print(f"\n✓ Lauf {run_id}: {len(chunks):,} Chunks — {collection.count():,} in {name}")
     return run_id
 
 
-def delete_run(run_id: str) -> None:
-    collection = historical_collection()
+def delete_run(run_id: str, source: str = "tesseract") -> None:
+    collection = historical_collection(COLLECTIONS[source])
     before = collection.count()
     collection.delete(where={"ingest_run": run_id})
     print(f"Lauf {run_id} entfernt: {before - collection.count():,} Chunks gelöscht.")
@@ -176,15 +202,19 @@ def delete_run(run_id: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Historische Seiten (OCR) indexieren.")
+    parser.add_argument("--source", choices=list(COLLECTIONS), default="tesseract",
+                        help="tesseract: unsere OCR (Produktivindex); nzz: alte NZZ-OCR (Vergleichsindex, #39)")
     parser.add_argument("--ocr-dir", type=Path, default=Path(HISTORICAL_OCR_DIR))
+    parser.add_argument("--scans", type=Path, default=Path(SCANS_DIR), help="für --source nzz")
     parser.add_argument("--years", type=int, nargs="*", help="nur diese Jahre")
     parser.add_argument("--limit", type=int, help="nur die ersten N Seiten (Test)")
-    parser.add_argument("--reset", action="store_true", help="historische Collection vorher leeren")
+    parser.add_argument("--reset", action="store_true", help="Collection der Quelle vorher leeren")
     parser.add_argument("--backup", action="store_true", help="data/chroma vorher kopieren")
     parser.add_argument("--dry-run", action="store_true", help="nur Seiten und Chunks zählen")
     parser.add_argument("--delete-run", metavar="RUN_ID", help="Chunks eines Laufs wieder entfernen")
     args = parser.parse_args()
     if args.delete_run:
-        delete_run(args.delete_run)
+        delete_run(args.delete_run, args.source)
         sys.exit()
-    ingest(args.ocr_dir, set(args.years or []), args.limit, args.reset, args.backup, args.dry_run)
+    ingest(args.ocr_dir, set(args.years or []), args.limit, args.reset, args.backup, args.dry_run,
+           args.source, args.scans)
