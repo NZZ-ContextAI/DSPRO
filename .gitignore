@@ -30,6 +30,9 @@ data/zenodo/
 data/hub_bundle*
 data/historical/
 data/ocr_benchmark/
+# Historische Eval-Queries: Datenübergabe-Bedingungen, nur über Team-Drive teilen
+data/eval/ground_truth_historical.jsonl
+data/eval/historical_review_sheet.csv
 *.tif
 *.tiff
 
