@@ -64,6 +64,20 @@ mindestens 10 Queries pro Jahrzehnt und dass jede ID eine Datei in
 `data/ground_truth/silver_v1/pages/` hat. Fehlt die JSONL-Datei, wird das ganze Modul
 übersprungen; fehlt der Silver-Ordner, nur der letzte Check.
 
+## Auswertung auf der GPU-Workstation
+
+Voraussetzung: `data/chroma` mit befüllter `chunks_historical` (bzw. `chunks` für `modern`/`both`)
+und das Query-Set in `data/eval/`. Nur Retrieval, keine Generierung; Lauf wird in MLflow
+(Experiment `rag-evaluation`) geloggt, inkl. Metriken pro Jahrzehnt (`hit_at_1_1780`, …)
+und `eval/per_query_<corpus>.csv` als Artefakt.
+
+```bash
+.venv/bin/python scripts/eval_historical.py --limit 3 --run-name smoke          # Kurztest
+.venv/bin/python scripts/eval_historical.py --run-name hist_baseline            # historisch
+.venv/bin/python scripts/eval_historical.py --corpus both --run-name hist_both  # beide Collections
+make mlflow                                                                     # Ergebnisse ansehen
+```
+
 ## Auswertung mit `evaluate.py`
 
 Voraussetzung: `chunks_historical` ist befüllt (`make ingest-historical`).
