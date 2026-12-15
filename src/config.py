@@ -16,6 +16,10 @@ CHROMA_COLLECTION_HISTORICAL = "chunks_historical"
 HISTORICAL_OCR_DIR = os.getenv("HISTORICAL_OCR_DIR", os.path.join(
     BASE_DIR, "data", "ocr_full", "tesseract_psm_3_lang_german_print_cols_1_norm"))
 
+# Vergleichsindex für #39: dieselben Seiten mit der alten NZZ-OCR (neben den PDFs), nur für die Evaluation
+CHROMA_COLLECTION_HISTORICAL_NZZ = "chunks_historical_nzzocr"
+SCANS_DIR = os.getenv("SCANS_DIR", os.path.join(BASE_DIR, "data", "nzz_scans"))
+
 # Korpus -> Collection; jeder Chunk trägt sein Korpus zusätzlich im Metadatenfeld "corpus"
 CORPORA = {"modern": CHROMA_COLLECTION, "historical": CHROMA_COLLECTION_HISTORICAL}
 
