@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { scanHref } from '../api.js';
 
-export default function SourceCard({ source, index, th, serif, relevanceLabel, historicalLabel, dark, idPrefix }) {
+export default function SourceCard({ source, index, th, serif, relevanceLabel, historicalLabel, scanLabel, dark, idPrefix }) {
   const [open, setOpen] = useState(false);
+  const scan = scanHref(source);
   const toggle = () => setOpen(o => !o);
   const handleKeyDown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
 
@@ -66,6 +68,16 @@ export default function SourceCard({ source, index, th, serif, relevanceLabel, h
 
         <span style={{ color: th.textFaint, fontSize: 10, paddingTop: 5 }}>{open ? '▲' : '▼'}</span>
       </div>
+      {scan && (
+        <a
+          href={scan}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ display: 'inline-block', margin: '8px 0 0 32px', fontSize: 11, fontWeight: 600, color: th.accent, fontFamily: 'Inter,sans-serif' }}
+        >
+          {scanLabel} ↗
+        </a>
+      )}
     </div>
   );
 }

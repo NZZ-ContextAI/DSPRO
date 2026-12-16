@@ -559,7 +559,7 @@ export default function App() {
                         ? msg.sources.filter(s => cited.has(s.id))
                         : msg.sources;
                       return visible.map((s, i) => (
-                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} dark={dark} idPrefix={idPrefix} />
+                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} scanLabel={t.sourceScan} dark={dark} idPrefix={idPrefix} />
                       ));
                     })()}
                     {config.show_follow_ups && msg.followUps?.length > 0 && isLast && !loading && (

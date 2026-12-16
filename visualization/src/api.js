@@ -3,6 +3,11 @@ import { getResponse } from './mock.js';
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 const API_URL  = import.meta.env.VITE_API_URL;
 
+// Link zum Original-Scan (nur historische Quellen)
+export function scanHref(source) {
+  return API_URL && source.scan_url ? `${API_URL}${source.scan_url}` : null;
+}
+
 export async function fetchConfig() {
   if (USE_MOCK || !API_URL) return null;
   try {
