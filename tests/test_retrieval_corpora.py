@@ -46,3 +46,33 @@ def test_only_historical():
     corpora = {"historical": (FakeCollection("h", 5, "historical"), None)}
     chunks = retrieve_corpora("frage", FakeModel(), corpora, top_k_retrieval=5, top_k_rerank=5)
     assert {c["corpus"] for c in chunks} == {"historical"}
+
+
+def test_bm25_ignores_punctuation_and_matches_old_spelling():
+    from rank_bm25 import BM25Okapi
+
+    from normalize import tokenize
+    from retrieval import BM25Index, search_bm25
+
+    spelling = {"theil": "teil", "canzley": "kanzlei"}
+    docs = ["Die Canzley, in Bern.", "Ein Theil der Armee.", "Nachrichten aus Paris.", "Wetter und Markt."]
+    metas = [{"article_id": str(i), "chunk_index": 0} for i in range(len(docs))]
+    index = BM25Index(BM25Okapi([tokenize(d, spelling) for d in docs]), docs, metas, "historical", spelling)
+    for query, want in (("Wo war die Kanzlei?", "0"), ("Nachrichten Paris?", "2")):
+        hit = search_bm25(query, index, top_k=1)[0]
+        assert hit["article_id"] == want
+    assert search_bm25("Kanzlei", index, top_k=1)[0]["chunk_text"] == docs[0]  # Text bleibt im Original
+
+
+def test_bm25_only_hits_get_their_similarity():
+    from retrieval import add_missing_similarity
+
+    class Collection:
+        def get(self, ids, include):
+            assert ids == ["hist-p-3"]
+            return {"ids": ids, "embeddings": [[0.6, 0.8]]}
+
+    chunks = [{"article_id": "p", "chunk_index": 3, "corpus": "historical"},
+              {"article_id": "q", "chunk_index": 0, "corpus": "historical", "similarity_score": 0.5}]
+    add_missing_similarity(chunks, [1.0, 0.0], Collection())
+    assert [c["similarity_score"] for c in chunks] == [0.6, 0.5]

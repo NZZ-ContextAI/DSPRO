@@ -20,6 +20,12 @@ env/
 # ─── Data ─────────────────────────────────────────────────────────────────────
 data/raw/
 data/chroma/
+data/chroma_*/
+data/bm25_cache/
+data/ocr_full/
+data/eval/answers/
+data/eval/chunk_size/embeddings/
+data/eval/normalization/queries.csv
 data/raw_ocr/
 data/nzz_scans/
 data/nzz_zips/

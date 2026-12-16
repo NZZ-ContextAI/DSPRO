@@ -1,11 +1,15 @@
+import os
+import pickle
 from dataclasses import dataclass
+from pathlib import Path
 
 import chromadb
 from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer, CrossEncoder
 
 from config import EMBEDDING_MODEL, RERANKER_MODEL, CHROMA_PATH, CHROMA_COLLECTION
-from embed import get_chroma_collection
+from embed import BM25_CACHE_DIR, get_chroma_collection
+from normalize import load_map, tokenize
 
 
 @dataclass
@@ -14,15 +18,13 @@ class BM25Index:
     docs:   list[str]
     metas:  list[dict]
     corpus: str = "modern"
+    spelling: dict = None   # alte -> heutige Schreibweise, gilt für Dokumente und Anfrage
 
 
-def build_bm25_index(collection: chromadb.Collection, batch_size: int = 5000, corpus: str = "modern") -> BM25Index:
+def _read_collection(collection: chromadb.Collection, batch_size: int) -> tuple:
     """Batching nötig wegen SQLite-Limit bei grossen Collections."""
-    total = collection.count()
-    print(f"BM25-Index wird aufgebaut ({total:,} Chunks)...", flush=True)
-
     docs, metas = [], []
-    for offset in range(0, total, batch_size):
+    for offset in range(0, collection.count(), batch_size):
         result = collection.get(
             limit=batch_size,
             offset=offset,
@@ -30,14 +32,44 @@ def build_bm25_index(collection: chromadb.Collection, batch_size: int = 5000, co
         )
         docs.extend(result["documents"])
         metas.extend(result["metadatas"])
+    return docs, metas
 
-    tokenized = [doc.lower().split() for doc in docs]
+
+def load_documents(collection: chromadb.Collection, batch_size: int = 5000, cache_dir: str = BM25_CACHE_DIR) -> tuple:
+    """Alle Texte und Metadaten einer Collection, ab dem zweiten Mal aus einer Datei.
+
+    Das Auslesen aus ChromaDB dauert bei 118'000 Chunks viele Minuten. Der Zwischenspeicher gilt für genau
+    diese Collection und Chunk-Zahl; jeder Import löscht ihn (embed.clear_bm25_cache).
+    """
+    path = Path(cache_dir) / f"{collection.id}-{collection.count()}.pkl"
+    if path.exists():
+        try:
+            with path.open("rb") as f:
+                return pickle.load(f)
+        except (pickle.UnpicklingError, EOFError):
+            print(f"Zwischenspeicher {path} defekt, wird neu gebaut")
+    result = _read_collection(collection, batch_size)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    with tmp.open("wb") as f:
+        pickle.dump(result, f, protocol=pickle.HIGHEST_PROTOCOL)
+    tmp.replace(path)
+    return result
+
+
+def build_bm25_index(collection: chromadb.Collection, batch_size: int = 5000, corpus: str = "modern") -> BM25Index:
+    print(f"BM25-Index wird aufgebaut ({collection.count():,} Chunks)...", flush=True)
+    docs, metas = load_documents(collection, batch_size)
+
+    # Historischer Bestand: alte Schreibweisen angleichen (seyn → sein), nur im Index, nie im Text
+    spelling = load_map() if corpus == "historical" else None
+    tokenized = [tokenize(doc, spelling) for doc in docs]
     print(f"BM25-Index fertig — {len(docs):,} Chunks indiziert.")
-    return BM25Index(bm25=BM25Okapi(tokenized), docs=docs, metas=metas, corpus=corpus)
+    return BM25Index(bm25=BM25Okapi(tokenized), docs=docs, metas=metas, corpus=corpus, spelling=spelling)
 
 
 def search_bm25(query: str, index: BM25Index, top_k: int) -> list[dict]:
-    scores      = index.bm25.get_scores(query.lower().split())
+    scores      = index.bm25.get_scores(tokenize(query, index.spelling))
     top_indices = scores.argsort()[::-1][:top_k]
     return [
         {
@@ -136,6 +168,22 @@ def rerank(
     return sorted(chunks, key=lambda x: x["rerank_score"], reverse=True)[:top_k]
 
 
+def add_missing_similarity(chunks: list[dict], query_embedding: list[float], collection) -> None:
+    """Treffer, die nur BM25 gefunden hat, bekommen ihre Ähnlichkeit zur Frage nachgerechnet.
+
+    Ohne sie hielt die App solche Quellen für irrelevant und blendete sie aus.
+    """
+    missing = {(f"hist-{c['article_id']}-{c['chunk_index']}" if c.get("corpus") == "historical"
+                else f"{c['article_id']}-{c['chunk_index']}"): c
+               for c in chunks if "similarity_score" not in c}
+    if not missing:
+        return
+    found = collection.get(ids=list(missing), include=["embeddings"])
+    for chunk_id, embedding in zip(found["ids"], found["embeddings"]):
+        # Vektoren sind normalisiert: Skalarprodukt = Kosinus-Ähnlichkeit
+        missing[chunk_id]["similarity_score"] = float(sum(a * b for a, b in zip(embedding, query_embedding)))
+
+
 def _rank_corpus(query, query_embedding, collection, bm25_index, top_k, rrf_k, corpus) -> list[dict]:
     dense_chunks = search(collection, query_embedding, top_k=top_k, corpus=corpus)
     if bm25_index is None:
@@ -182,9 +230,11 @@ def retrieve_corpora(
     chunks = ranked[0] if len(ranked) == 1 else reciprocal_rank_fusion(ranked, k=rrf_k)
 
     if reranker is not None:
-        return rerank(query, chunks, reranker, top_k=top_k_rerank)
-
-    return chunks[:top_k_rerank]
+        chunks = rerank(query, chunks, reranker, top_k=top_k_rerank)
+    chunks = chunks[:top_k_rerank]
+    for corpus, (collection, _) in corpora.items():
+        add_missing_similarity([c for c in chunks if c.get("corpus", corpus) == corpus], query_embedding, collection)
+    return chunks
 
 
 if __name__ == "__main__":
