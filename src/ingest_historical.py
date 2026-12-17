@@ -29,8 +29,8 @@ from pathlib import Path
 import pandas as pd
 
 from config import (CHROMA_COLLECTION, CHROMA_COLLECTION_HISTORICAL, CHROMA_COLLECTION_HISTORICAL_NZZ,
-                    CHROMA_PATH, CHUNK_OVERLAP, CHUNK_SIZE, EMBEDDING_MODEL, HISTORICAL_OCR_DIR,
-                    MLFLOW_TRACKING_URI, SCANS_DIR)
+                    CHROMA_PATH, EMBEDDING_MODEL, HISTORICAL_CHUNK_OVERLAP, HISTORICAL_CHUNK_SIZE,
+                    HISTORICAL_OCR_DIR, MLFLOW_TRACKING_URI, SCANS_DIR)
 
 CORPUS = "historical"
 # Textquelle -> Collection. "tesseract" ist der Produktivindex, "nzz" nur zum Vergleich (#39).
@@ -62,7 +62,8 @@ def page_title(rec: dict) -> str:
     return f"Zürcher Zeitung, {int(d)}. {_MONTHS[int(m) - 1]} {y}, Seite {int(rec['page_nr'])}"
 
 
-def chunk_page(rec: dict, run_id: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list:
+def chunk_page(rec: dict, run_id: str, size: int = HISTORICAL_CHUNK_SIZE,
+               overlap: int = HISTORICAL_CHUNK_OVERLAP) -> list:
     """Chunks einer Seite (Wortfenster wie beim modernen Bestand) mit Herkunfts-Metadaten."""
     words = clean_ocr_text(rec["text"]).split()
     if sum(len(w) for w in words) < MIN_PAGE_CHARS:
@@ -185,8 +186,8 @@ def ingest(ocr_dir: Path, years=None, limit: int = None, reset: bool = False, ba
     upload_to_chroma(collection, df, embeddings, extra_meta=["page_id", "file", "year", "pdf", "ocr_engine", "ingest_run"])
     _log_mlflow(run_id, {"source": source, "ocr_dir": str(scans if source == "nzz" else ocr_dir),
                          "ocr_engine": ", ".join(engines), "embedding_model": EMBEDDING_MODEL,
-                         "collection": name, "chunk_size": CHUNK_SIZE,
-                         "chunk_overlap": CHUNK_OVERLAP, "git_commit": _git_commit(), "reset": reset},
+                         "collection": name, "chunk_size": HISTORICAL_CHUNK_SIZE,
+                         "chunk_overlap": HISTORICAL_CHUNK_OVERLAP, "git_commit": _git_commit(), "reset": reset},
                 {"pages": len(pages), "chunks": len(chunks), "collection_count": collection.count(),
                  "seconds": time.time() - t0})
     print(f"\n✓ Lauf {run_id}: {len(chunks):,} Chunks — {collection.count():,} in {name}")
@@ -194,9 +195,12 @@ def ingest(ocr_dir: Path, years=None, limit: int = None, reset: bool = False, ba
 
 
 def delete_run(run_id: str, source: str = "tesseract") -> None:
+    from embed import clear_bm25_cache
+
     collection = historical_collection(COLLECTIONS[source])
     before = collection.count()
     collection.delete(where={"ingest_run": run_id})
+    clear_bm25_cache(collection)
     print(f"Lauf {run_id} entfernt: {before - collection.count():,} Chunks gelöscht.")
 
 

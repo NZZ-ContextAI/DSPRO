@@ -5,26 +5,27 @@ import sys
 import threading
 from collections import Counter
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal, Optional
 
 import chromadb
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../src"))
 
 from config import (
-    CHROMA_PATH, CHROMA_COLLECTION, CHROMA_COLLECTION_HISTORICAL,
+    CHROMA_PATH, CHROMA_PATH_HISTORICAL, CHROMA_COLLECTION, CHROMA_COLLECTION_HISTORICAL,
     USE_RERANKING, EVAL_TOP_K_RETRIEVAL, EVAL_TOP_K_FINAL,
-    LLM_MODEL, LLM_TEMPERATURE, LLM_MAX_TOKENS, LLM_KEEP_ALIVE,
-    USE_FULL_ARTICLE, USE_RRF, RRF_K,
+    LLM_MODEL, LLM_TEMPERATURE, LLM_MAX_TOKENS, LLM_NUM_CTX, LLM_KEEP_ALIVE,
+    USE_FULL_ARTICLE, USE_RRF, RRF_K, SCANS_DIR,
 )
 from embed import get_chroma_collection
 from retrieval import load_models, retrieve_corpora, build_bm25_index
-from generate import _build_context, _load_prompt, _is_relevant, fetch_full_article_chunks
+from generate import build_messages, _is_relevant, expand_neighbours, fetch_full_article_chunks
 
 import ollama as _ollama
 
@@ -72,7 +73,7 @@ def _generate_topics() -> None:
         resp = _ollama.chat(
             model=LLM_MODEL,
             keep_alive=LLM_KEEP_ALIVE,
-            options={"temperature": 0.8, "num_predict": 220},
+            options={"temperature": 0.8, "num_predict": 220, "num_ctx": LLM_NUM_CTX},
             messages=[{"role": "user", "content": (
                 f"Hier sind Titel von NZZ-Artikeln aus verschiedenen Ressorts:\n{titles_str}\n\n"
                 "Formuliere 4 interessante, unterschiedliche Fragen die ein NZZ-Leser stellen könnte. "
@@ -92,7 +93,7 @@ def _generate_topics() -> None:
 
 def _load_historical():
     """Historische Collection nur laden, wenn sie existiert und Chunks hat (nicht leer anlegen)."""
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    client = chromadb.PersistentClient(path=CHROMA_PATH_HISTORICAL)
     if CHROMA_COLLECTION_HISTORICAL not in [c.name for c in client.list_collections()]:
         print(f"[corpus] {CHROMA_COLLECTION_HISTORICAL} fehlt — nur moderner Bestand verfügbar")
         return None
@@ -119,7 +120,7 @@ async def lifespan(app: FastAPI):
         model=LLM_MODEL,
         keep_alive=LLM_KEEP_ALIVE,
         messages=[{"role": "user", "content": "ping"}],
-        options={"num_predict": 1},
+        options={"num_predict": 1, "num_ctx": LLM_NUM_CTX},
     )
     threading.Thread(target=_generate_topics, daemon=True).start()
     yield
@@ -155,7 +156,7 @@ def _to_pct(chunk: dict) -> int:
     if "rerank_score" in chunk:
         # Sigmoid-Score: bei sehr hohen Logits auf 99 deckeln damit 100% nicht vorkommt
         return min(99, round(1 / (1 + math.exp(-chunk["rerank_score"])) * 100))
-    return min(99, round(chunk.get("similarity_score", 0) * 100))
+    return max(0, min(99, round(chunk.get("similarity_score", 0) * 100)))
 
 
 def _format_date(iso: str) -> str:
@@ -168,18 +169,17 @@ def _format_date(iso: str) -> str:
         return iso
 
 
-_MIN_SOURCE_SCORE = 5
+def _build_sources(chunks: list[dict], order: list[str] = None) -> list[dict]:
+    """Eine Karte pro Artikel bzw. Seite, nummeriert wie im LLM-Kontext: [2] im Text muss Karte 2 sein.
 
-def _build_sources(chunks: list[dict]) -> list[dict]:
+    Deshalb wird nichts herausgefiltert; ``order`` ist die Reihenfolge der Artikel im Kontext.
+    """
     seen: dict[str, dict] = {}
     for chunk in chunks:
         aid = chunk["article_id"]
         if aid not in seen or _to_pct(chunk) > _to_pct(seen[aid]):
             seen[aid] = chunk
-
-    deduped = list(seen.values())
-    # Nur Quellen über Mindestscore — aber mindestens die beste Quelle behalten
-    filtered = [c for c in deduped if _to_pct(c) >= _MIN_SOURCE_SCORE] or deduped[:1]
+    ordered = [seen[aid] for aid in dict.fromkeys(order or seen)]
 
     return [
         {
@@ -192,8 +192,9 @@ def _build_sources(chunks: list[dict]) -> list[dict]:
             "category":   chunk.get("category", ""),
             "author":     chunk.get("author", ""),
             "corpus":     chunk.get("corpus", "modern"),
+            "scan_url":   f"/scans/{chunk['article_id']}" if chunk.get("corpus") == "historical" else None,
         }
-        for i, chunk in enumerate(filtered, 1)
+        for i, chunk in enumerate(ordered, 1)
     ]
 
 
@@ -202,7 +203,7 @@ def _generate_follow_ups(question: str) -> list[str]:
         resp = _ollama.chat(
             model=LLM_MODEL,
             keep_alive=LLM_KEEP_ALIVE,
-            options={"temperature": 0.7, "num_predict": 120},
+            options={"temperature": 0.7, "num_predict": 120, "num_ctx": LLM_NUM_CTX},
             messages=[{
                 "role": "user",
                 "content": (
@@ -225,6 +226,23 @@ def _sse(payload: dict) -> str:
 @app.get("/health")
 def health():
     return {"status": "ok", "model": LLM_MODEL}
+
+
+@app.get("/scans/{file}")
+def get_scan(file: str):
+    """Original-Scan (PDF) einer historischen Seite; der Pfad kommt aus den Chunk-Metadaten, nie aus der URL."""
+    historical = _state.get("corpora", {}).get("historical")
+    if not historical:
+        raise HTTPException(status_code=404, detail="Historischer Bestand nicht geladen")
+    metas = historical[0].get(ids=[f"hist-{file}-0"], include=["metadatas"])["metadatas"]
+    if not metas:
+        raise HTTPException(status_code=404, detail="Unbekannte Seite")
+    root = Path(SCANS_DIR).resolve()
+    path = (root / metas[0]["pdf"]).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Scan nicht vorhanden (SCANS_DIR prüfen)")
+    return FileResponse(path, media_type="application/pdf", filename=f"{file}.pdf",
+                        content_disposition_type="inline")
 
 
 @app.get("/topics")
@@ -285,27 +303,24 @@ def query_stream(req: QueryRequest):
             for c, (col, _) in corpora.items():
                 article_ids = list(dict.fromkeys(ch["article_id"] for ch in chunks if ch.get("corpus", "modern") == c))
                 full += fetch_full_article_chunks(article_ids, col, corpus=c)
-            chunks = full
-
-        system_prompt = _load_prompt("system_prompt.md")
-        context       = _build_context(chunks)
-        user_message  = f"Frage: {question}\n\nQuellen:\n{context}"
+            context = full
+        elif "historical" in corpora:
+            context = expand_neighbours(chunks, corpora["historical"][0])
+        else:
+            context = chunks
 
         for chunk in _ollama.chat(
             model=LLM_MODEL,
-            options={"temperature": cfg["llm_temperature"], "num_predict": LLM_MAX_TOKENS},
+            options={"temperature": cfg["llm_temperature"], "num_predict": LLM_MAX_TOKENS, "num_ctx": LLM_NUM_CTX},
             keep_alive=LLM_KEEP_ALIVE,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user",   "content": user_message},
-            ],
+            messages=build_messages(question, context),
             stream=True,
         ):
             token = chunk.message.content
             if token:
                 yield _sse({"type": "token", "content": token})
 
-        sources    = _build_sources(chunks)
+        sources    = _build_sources(chunks, [c["article_id"] for c in context])
         follow_ups = _generate_follow_ups(question) if cfg["show_follow_ups"] else []
         yield _sse({"type": "done", "sources": sources, "followUps": follow_ups})
 

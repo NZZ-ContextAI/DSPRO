@@ -42,6 +42,7 @@ export const I18N = {
     corpusBoth: "Beide",
     corpusUnavailable: "Historischer Bestand ist noch nicht geladen",
     sourceHistorical: "Zürcher Zeitung 1780–1815",
+    sourceScan: "Original-Scan öffnen",
   },
   en: {
     history: "History",
@@ -84,5 +85,6 @@ export const I18N = {
     corpusBoth: "Both",
     corpusUnavailable: "Historical collection not loaded yet",
     sourceHistorical: "Zürcher Zeitung 1780–1815",
+    sourceScan: "Open original scan",
   },
 };
