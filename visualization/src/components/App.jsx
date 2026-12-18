@@ -9,6 +9,17 @@ import LoadingDots from './LoadingDots.jsx';
 import { SunIcon, MoonIcon, ArrowIcon, ChevronUpIcon, HistoryIcon, SettingsIcon } from './Icons.jsx';
 
 const HISTORY_KEY = 'nzz_history_v3';
+
+// Beispielfragen für den historischen Bestand: getestet, liefern belegte Antworten mit Scan.
+const HISTORICAL_EXAMPLES = [
+  'Was geschah 1814 in Hamburg mit Marschall Davout?',
+  'Was wurde über die Pocken und die Impfung berichtet?',
+  'Was schrieb man 1811 aus Stockholm über einen Krieg zwischen Frankreich und Russland?',
+];
+const BOTH_EXAMPLES = [
+  'Wie wurde über Getreidepreise berichtet, früher und heute?',
+  ...HISTORICAL_EXAMPLES.slice(0, 2),
+];
 const MAX_HISTORY  = 20;
 
 function loadHistory() {
@@ -154,6 +165,7 @@ export default function App() {
   const [loading,         setLoading]         = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState('');
   const [error,           setError]           = useState(null);
+  const [loadingStep,     setLoadingStep]     = useState(0);
 
   const [history,     setHistory]     = useState(loadHistory);
   const [showHistory, setShowHistory] = useState(false);
@@ -319,7 +331,17 @@ export default function App() {
   };
   // gewählter Bestand, falls (noch) nicht geladen: zurück auf den modernen
   const activeCorpus = corpusAvailable(corpus) ? corpus : 'modern';
+  const examples     = { historical: HISTORICAL_EXAMPLES, both: BOTH_EXAMPLES }[activeCorpus] || topics;
+  const exampleLabel = { historical: t.examplesLabelHistorical, both: t.examplesLabelBoth }[activeCorpus] || t.examplesLabel;
   const chooseCorpus = c => { setCorpus(c); localStorage.setItem('nzz_corpus', c); };
+
+  // Die API meldet keine Zwischenschritte; der Text folgt der üblichen Dauer (Suche ~2 s, Lesen ~3 s).
+  useEffect(() => {
+    if (!loading) return;
+    setLoadingStep(0);
+    const timers = [setTimeout(() => setLoadingStep(1), 2000), setTimeout(() => setLoadingStep(2), 5000)];
+    return () => timers.forEach(clearTimeout);
+  }, [loading]);
 
   const submit = useCallback(q => {
     const question = (q || query_).trim();
@@ -504,11 +526,11 @@ export default function App() {
               <h1 style={{ fontFamily: serif, fontSize: isMobile ? 22 : 30, fontWeight: 600, lineHeight: 1.2, color: th.text, marginBottom: 10, letterSpacing: '-0.02em' }}>{t.headline}</h1>
               <p style={{ fontSize: 14, color: th.textMid, lineHeight: 1.7, marginBottom: 28, fontFamily: SANS, maxWidth: 520 }}>{t.subhead}</p>
               <div style={{ borderTop: `2px solid ${th.text}`, paddingTop: 16, transition: 'border-color 0.2s' }}>
-                <div style={{ fontSize: 9, fontWeight: 700, color: th.textMuted, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 14, fontFamily: SANS }}>{t.examplesLabel}</div>
-                {topicsLoading ? (
+                <div style={{ fontSize: 9, fontWeight: 700, color: th.textMuted, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 14, fontFamily: SANS }}>{exampleLabel}</div>
+                {topicsLoading && activeCorpus === 'modern' ? (
                   <div style={{ fontSize: 13, color: th.textFaint, fontFamily: SANS, padding: '10px 0' }}>{t.examplesLoading}</div>
-                ) : topics.map((q, i) => (
-                  <button key={i} onClick={() => submit(q)} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%', background: 'none', border: 'none', borderBottom: `1px solid ${th.border}`, padding: '13px 0', cursor: 'pointer', textAlign: 'left', transition: 'color 0.12s', color: th.text }}
+                ) : examples.map((q, i) => (
+                  <button key={`${activeCorpus}-${i}`} className="fade-up" onClick={() => submit(q)} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%', background: 'none', border: 'none', borderBottom: `1px solid ${th.border}`, padding: '13px 0', cursor: 'pointer', textAlign: 'left', transition: 'color 0.12s', color: th.text }}
                     onMouseEnter={e => { e.currentTarget.style.color = th.accent; e.currentTarget.querySelector('.arr').style.color = th.accent; }}
                     onMouseLeave={e => { e.currentTarget.style.color = th.text; e.currentTarget.querySelector('.arr').style.color = th.textFaint; }}
                   >
@@ -559,7 +581,7 @@ export default function App() {
                         ? msg.sources.filter(s => cited.has(s.id))
                         : msg.sources;
                       return visible.map((s, i) => (
-                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} scanLabel={t.sourceScan} scanCloseLabel={t.scanClose} scanNewTabLabel={t.scanNewTab} dark={dark} idPrefix={idPrefix} />
+                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} scanLabel={t.sourceScan} scanCloseLabel={t.scanClose} scanNewTabLabel={t.scanNewTab} scanLoadingLabel={t.scanLoading} dark={dark} idPrefix={idPrefix} />
                       ));
                     })()}
                     {config.show_follow_ups && msg.followUps?.length > 0 && isLast && !loading && (
@@ -588,7 +610,7 @@ export default function App() {
                 <div style={{ fontSize: 9, fontWeight: 700, color: th.textMuted, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 8, fontFamily: SANS }}>{t.queryLabel}</div>
                 <p style={{ fontFamily: serif, fontSize: isMobile ? 16 : 20, fontWeight: 600, color: th.text, lineHeight: 1.3, letterSpacing: '-0.015em' }}>„{pendingQuestion}"</p>
               </div>
-              <LoadingDots color={th.accent} label={t.generating} />
+              <LoadingDots color={th.accent} label={t.generatingSteps[loadingStep]} />
             </div>
           )}
         </main>

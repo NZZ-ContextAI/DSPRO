@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { scanHref } from '../api.js';
 import ScanModal from './ScanModal.jsx';
 
-export default function SourceCard({ source, index, th, serif, relevanceLabel, historicalLabel, scanLabel, scanCloseLabel, scanNewTabLabel, dark, idPrefix }) {
+export default function SourceCard({ source, index, th, serif, relevanceLabel, historicalLabel, scanLabel, scanCloseLabel, scanNewTabLabel, scanLoadingLabel, dark, idPrefix }) {
   const [open, setOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const scan = scanHref(source);
@@ -87,6 +87,7 @@ export default function SourceCard({ source, index, th, serif, relevanceLabel, h
           dark={dark}
           closeLabel={scanCloseLabel}
           newTabLabel={scanNewTabLabel}
+          loadingLabel={scanLoadingLabel}
           onClose={() => setScanOpen(false)}
         />
       )}

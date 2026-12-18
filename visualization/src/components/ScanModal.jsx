@@ -1,10 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 // Original-Scan als Popup in der Seite. Der PDF-Viewer des Browsers im iframe
 // übernimmt Zoomen und Scrollen.
-export default function ScanModal({ src, title, th, dark, closeLabel, newTabLabel, onClose }) {
+export default function ScanModal({ src, title, th, dark, closeLabel, newTabLabel, loadingLabel, onClose }) {
   const closeRef = useRef(null);
+  // Das PDF erst laden, dann zeigen: der load-Event des iframes kommt beim PDF-Viewer zu früh.
+  const [fileUrl, setFileUrl] = useState(null);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let objectUrl = null;
+    fetch(src, { signal: ctrl.signal })
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(blob => { objectUrl = URL.createObjectURL(blob); setFileUrl(objectUrl); })
+      .catch(e => { if (e.name !== 'AbortError') setFileUrl(src); });
+    return () => { ctrl.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [src]);
 
   useEffect(() => {
     // Capture-Phase und stopImmediatePropagation: Esc schliesst nur das Popup, nicht auch die Suche (App.jsx).
@@ -55,11 +67,24 @@ export default function ScanModal({ src, title, th, dark, closeLabel, newTabLabe
             ✕
           </button>
         </div>
-        <iframe
-          src={src}
-          title={title}
-          style={{ flex: 1, width: '100%', border: 0, background: '#525659' }}
-        />
+        <div style={{ flex: 1, position: 'relative', background: '#525659' }}>
+          {!fileUrl && (
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              {[1, 2, 3].map(i => (
+                <span key={i} className={`dot${i}`} style={{ display: 'inline-block', width: 5, height: 5, borderRadius: '50%', background: '#fff' }} />
+              ))}
+              <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', fontFamily: 'Inter,sans-serif' }}>{loadingLabel}</span>
+            </div>
+          )}
+          {fileUrl && (
+            <iframe
+              src={fileUrl}
+              title={title}
+              className="fade-up"
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+            />
+          )}
+        </div>
       </div>
     </div>,
     document.body
