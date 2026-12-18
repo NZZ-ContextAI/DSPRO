@@ -1,6 +1,12 @@
 export default function Cite({ num, accent, dark, idPrefix }) {
-  const handleClick = () =>
-    document.getElementById(`${idPrefix}-source-${num}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const handleClick = () => {
+    const card = document.getElementById(`${idPrefix}-source-${num}`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.remove("flash");
+    void card.offsetWidth; // Animation neu starten, auch beim zweiten Klick
+    card.classList.add("flash");
+  };
 
   return (
     <sup

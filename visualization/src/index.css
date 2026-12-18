@@ -47,3 +47,5 @@ button { touch-action: manipulation; }
 @media(max-width:640px){
   .hide-mobile { display: none !important; }
 }
+@keyframes flash{0%,30%{background:rgba(128,128,128,0.16)}100%{background:transparent}}
+.flash{animation:flash 1.6s ease}

@@ -154,11 +154,15 @@ def build_messages(query: str, chunks: list[dict], prompt: str = None) -> list[d
     """
     historical = any(c.get("corpus") == "historical" for c in chunks)
     prompt     = prompt or ("system_prompt_historical.md" if historical else "system_prompt.md")
+    system     = _load_prompt(prompt)
+    # Früher/Heute-Regel nur bei gemischten Quellen, sonst schreibt das Modell die Etiketten überall hin
+    if prompt == "system_prompt_historical.md" and any(c.get("corpus") != "historical" for c in chunks):
+        system += "\n\n" + _load_prompt("system_prompt_mixed.md")
     context    = _build_context(chunks)
     # Nach mehreren Seiten Kontext steht die Frage am Schluss nochmals, sonst verliert sie das Modell
     reminder   = f"\n\n---\n\nFrage: {query}" if prompt == "system_prompt_historical.md" else ""
     return [
-        {"role": "system", "content": _load_prompt(prompt)},
+        {"role": "system", "content": system},
         {"role": "user",   "content": f"Frage: {query}\n\nQuellen:\n{context}{reminder}"},
     ]
 
