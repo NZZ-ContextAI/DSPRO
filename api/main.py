@@ -12,7 +12,7 @@ import chromadb
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../src"))
@@ -26,6 +26,7 @@ from config import (
 from embed import get_chroma_collection
 from retrieval import load_models, retrieve_corpora, build_bm25_index
 from generate import build_messages, _is_relevant, expand_neighbours, fetch_full_article_chunks
+from scan_highlight import highlight
 
 import ollama as _ollama
 
@@ -169,6 +170,14 @@ def _format_date(iso: str) -> str:
         return iso
 
 
+def _scan_url(chunk: dict) -> Optional[str]:
+    """Link zum Scan; mit ``chunk`` rahmt der Server den Abschnitt der Quellenkarte ein."""
+    if chunk.get("corpus") != "historical":
+        return None
+    url = f"/scans/{chunk['article_id']}"
+    return url if chunk.get("chunk_index") is None else f"{url}?chunk={int(chunk['chunk_index'])}"
+
+
 def _build_sources(chunks: list[dict], order: list[str] = None) -> list[dict]:
     """Eine Karte pro Artikel bzw. Seite, nummeriert wie im LLM-Kontext: [2] im Text muss Karte 2 sein.
 
@@ -192,7 +201,7 @@ def _build_sources(chunks: list[dict], order: list[str] = None) -> list[dict]:
             "category":   chunk.get("category", ""),
             "author":     chunk.get("author", ""),
             "corpus":     chunk.get("corpus", "modern"),
-            "scan_url":   f"/scans/{chunk['article_id']}" if chunk.get("corpus") == "historical" else None,
+            "scan_url":   _scan_url(chunk),
         }
         for i, chunk in enumerate(ordered, 1)
     ]
@@ -229,7 +238,7 @@ def health():
 
 
 @app.get("/scans/{file}")
-def get_scan(file: str):
+def get_scan(file: str, chunk: Optional[int] = None):
     """Original-Scan (PDF) einer historischen Seite; der Pfad kommt aus den Chunk-Metadaten, nie aus der URL."""
     historical = _state.get("corpora", {}).get("historical")
     if not historical:
@@ -241,8 +250,22 @@ def get_scan(file: str):
     path = (root / metas[0]["pdf"]).resolve()
     if not path.is_relative_to(root) or not path.is_file():
         raise HTTPException(status_code=404, detail="Scan nicht vorhanden (SCANS_DIR prüfen)")
+    marked = _highlighted(historical[0], file, chunk, path) if chunk is not None else None
+    if marked:
+        return Response(marked, media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{file}.pdf"'})
     return FileResponse(path, media_type="application/pdf", filename=f"{file}.pdf",
                         content_disposition_type="inline")
+
+
+def _highlighted(collection, file: str, chunk: int, path: Path) -> Optional[bytes]:
+    """Scan mit Rahmen um den Abschnitt; None (dann der unveränderte Scan), wenn das nicht geht."""
+    try:
+        docs = collection.get(ids=[f"hist-{file}-{chunk}"], include=["documents"]).get("documents") or []
+        return highlight(path, docs[0]) if docs and docs[0] else None
+    except Exception as e:  # ein Rahmen ist nett, der Scan muss trotzdem kommen
+        print(f"Rahmen für {file}/{chunk} fehlgeschlagen: {e}")
+        return None
 
 
 @app.get("/topics")

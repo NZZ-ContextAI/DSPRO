@@ -559,7 +559,7 @@ export default function App() {
                         ? msg.sources.filter(s => cited.has(s.id))
                         : msg.sources;
                       return visible.map((s, i) => (
-                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} scanLabel={t.sourceScan} dark={dark} idPrefix={idPrefix} />
+                        <SourceCard key={s.id} source={s} index={i} th={th} serif={serif} relevanceLabel={t.relevance} historicalLabel={t.sourceHistorical} scanLabel={t.sourceScan} scanCloseLabel={t.scanClose} scanNewTabLabel={t.scanNewTab} dark={dark} idPrefix={idPrefix} />
                       ));
                     })()}
                     {config.show_follow_ups && msg.followUps?.length > 0 && isLast && !loading && (
@@ -660,7 +660,7 @@ export default function App() {
               onMouseLeave={e => e.currentTarget.style.color = th.textMid}
             >HSLU</a>
           </div>
-          <a href="https://github.com/DiggerFlo/DSPRO" target="_blank" rel="noopener noreferrer"
+          <a href="https://github.com/NZZ-ContextAI/DSPRO" target="_blank" rel="noopener noreferrer"
             style={{ fontSize: 11, color: th.textMuted, fontFamily: SANS, textDecoration: 'none', transition: 'color 0.15s' }}
             onMouseEnter={e => e.currentTarget.style.color = th.text}
             onMouseLeave={e => e.currentTarget.style.color = th.textMuted}
@@ -812,7 +812,7 @@ export default function App() {
                 <span style={{ width: 1, height: 16, background: 'rgba(255,255,255,0.4)', display: 'block' }} />
                 <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.9)', fontFamily: SANS, letterSpacing: '0.04em', textTransform: 'uppercase' }}>ContextAI</span>
               </div>
-              <span style={{ fontSize: 9, fontWeight: 700, color: 'rgba(255,255,255,0.7)', fontFamily: SANS, letterSpacing: '0.1em', border: '1px solid rgba(255,255,255,0.4)', padding: '1px 6px' }}>HSLU · DSPRO1</span>
+              <span style={{ fontSize: 9, fontWeight: 700, color: 'rgba(255,255,255,0.7)', fontFamily: SANS, letterSpacing: '0.1em', border: '1px solid rgba(255,255,255,0.4)', padding: '1px 6px' }}>HSLU · DSPRO2</span>
             </div>
             <div style={{ padding: '24px 24px 20px' }}>
               <h2 style={{ fontFamily: serif, fontSize: 20, fontWeight: 600, color: th.text, marginBottom: 12, lineHeight: 1.25, letterSpacing: '-0.01em' }}>{t.welcomeTitle}</h2>
