@@ -13,8 +13,14 @@ def chunk(corpus):
 def test_historical_sources_use_the_question_answer_prompt():
     for chunks in ([chunk("historical")], [chunk("modern"), chunk("historical")]):
         system, user = build_messages("Was geschah 1798?", chunks)
-        assert system["content"] == _load_prompt("system_prompt_historical.md")
+        assert system["content"].startswith(_load_prompt("system_prompt_historical.md"))
         assert user["content"].endswith("Frage: Was geschah 1798?")
+
+
+def test_mixed_rule_only_with_modern_sources():
+    only_old, = build_messages("x", [chunk("historical")])[:1]
+    mixed, = build_messages("x", [chunk("modern"), chunk("historical")])[:1]
+    assert "Früher" not in only_old["content"] and "Früher" in mixed["content"]
 
 
 def test_modern_sources_keep_the_overview_prompt():

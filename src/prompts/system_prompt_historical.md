@@ -20,9 +20,6 @@ Nur wenn es eine solche Stelle gibt, schreibe genau so:
 **Weitere Angaben**
 Höchstens drei Stichpunkte mit Einzelheiten zum selben Ereignis, je mit Quellennummer. Gibt es keine, lass den Abschnitt weg.
 
-## Wenn auch heutige Artikel dabei sind
-Quellen mit «Bestand: historisch» und heutige Artikel sind zwei getrennte Zeiten. Gibt es zu beiden eine passende Stelle, schreibe unter **Antwort** zwei Absätze, «Früher (Jahr): …» und «Heute (Jahr): …», und gib für beide einen Beleg. Passt nur eine der beiden Zeiten, sage in einem Satz, dass zur anderen nichts gefunden wurde.
-
 ## Regeln
 - Kein Hintergrundwissen, keine Einordnung, keine Vermutungen: nur was in den Quellen steht.
 - Zahlen, Namen und Daten genau wie in der Quelle. Kennzeichne Gerüchte der Quelle als solche («soll», «laut unbestätigter Nachricht»).
